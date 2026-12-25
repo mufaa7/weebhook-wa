@@ -11,6 +11,7 @@ import {
   isSelfJid,
   isWithinActiveHours,
   parseCommand,
+  splitReplyBubbles,
 } from './busy.js';
 
 test('isWithinActiveHours supports normal and overnight ranges', () => {
@@ -49,6 +50,13 @@ test('extractTextFromMessage unwraps ephemeral messages', () => {
     'hai'
   );
   assert.equal(extractTextFromMessage({ stickerMessage: {} }), '');
+});
+
+test('splitReplyBubbles splits on ||, caps bubbles, and strips trailing dots/quotes', () => {
+  assert.deepEqual(splitReplyBubbles('"lahh.||bentar ya lg ribet."'), ['lahh', 'bentar ya lg ribet']);
+  assert.deepEqual(splitReplyBubbles('satu||dua||tiga'), ['satu', 'dua tiga']);
+  assert.deepEqual(splitReplyBubbles('iyaa'), ['iyaa']);
+  assert.deepEqual(splitReplyBubbles(' || '), []);
 });
 
 test('parseCommand requires slash in self-chat and allows plain words in terminal', () => {

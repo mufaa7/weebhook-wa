@@ -18,7 +18,7 @@ export async function generateReply(waId, userMessage) {
         ...past,
         { role: 'user', content: userMessage },
       ],
-      temperature: 0.7,
+      temperature: 0.9,
     }),
   });
 
@@ -28,7 +28,10 @@ export async function generateReply(waId, userMessage) {
   }
 
   const data = await response.json();
-  const reply = data?.choices?.[0]?.message?.content?.trim();
+  const raw = data?.choices?.[0]?.message?.content?.trim();
+  if (!raw) throw new Error('Balasan AI kosong.');
+
+  const reply = raw.replace(/^["“”]+|["“”]+$/g, '').replace(/\.+$/, '').trim();
   if (!reply) throw new Error('Balasan AI kosong.');
 
   appendMessage(waId, 'user', userMessage);

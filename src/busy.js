@@ -55,6 +55,18 @@ export function isSelfJid(jid, owner = {}) {
   return false;
 }
 
+export function splitReplyBubbles(reply, maxBubbles = 2) {
+  const parts = String(reply ?? '')
+    .split('||')
+    .map((part) => part.trim().replace(/^["“”]+|["“”]+$/g, '').replace(/\.+$/, '').trim())
+    .filter(Boolean);
+  if (parts.length <= maxBubbles) return parts;
+  return [
+    ...parts.slice(0, maxBubbles - 1),
+    parts.slice(maxBubbles - 1).join(' '),
+  ];
+}
+
 export function extractTextFromMessage(message) {
   if (!message) return '';
   const unwrapped =

@@ -5,6 +5,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
+import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,7 @@ import {
   isSelfJid,
   jidUser,
   parseCommand,
+  splitReplyBubbles,
 } from './busy.js';
 
 const MAX_SEEN_IDS = 500;
@@ -164,8 +166,23 @@ async function flushReply({ jid, memoryKey, combinedText, revision }) {
       return;
     }
 
-    await sendText(jid, reply);
-    console.log('[ai] balasan terkirim:', { to: jid, length: reply.length });
+    const bubbles = splitReplyBubbles(reply, 2);
+    for (let i = 0; i < bubbles.length; i++) {
+      if (i > 0) {
+        try {
+          await sock?.sendPresenceUpdate('composing', jid);
+        } catch {
+          // Typing indicator hanya bonus.
+        }
+        await new Promise((r) => setTimeout(r, 1200 + Math.floor(Math.random() * 1000)));
+        if (!isConnected || !busy.isBusy() || busy.isChatPaused(jid) || busy.getRevision(jid) !== revision) {
+          console.log('[skip] bubble lanjutan dibatalkan karena status berubah:', jid);
+          return;
+        }
+      }
+      await sendText(jid, bubbles[i]);
+    }
+    console.log('[ai] balasan terkirim:', { to: jid, bubbles: bubbles.length, length: reply.length });
   } catch (err) {
     console.error('[ai] gagal memproses pesan:', err.message);
   } finally {
@@ -329,7 +346,34 @@ function setupTerminalCommands() {
   });
 }
 
+function startHealthServer() {
+  const port = Number(process.env.HEALTH_PORT || process.env.PORT) || 3000;
+  const server = createServer((req, res) => {
+    const path = (req.url || '/').split('?')[0];
+    if (path === '/' || path === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, connected: isConnected, busy: busy.isBusy() }));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('not found');
+  });
+  server.listen(port, () => {
+    console.log(`[health] endpoint aktif di port ${port} (/ dan /health)`);
+  });
+}
+
 console.log('Menyalakan Bot WhatsApp (Baileys - Mode Sibuk)...');
 console.log(busy.statusSummary());
-setupTerminalCommands();
+if (
+  process.env.ENABLE_HEALTH_SERVER === 'true' ||
+  Boolean(process.env.HEALTH_PORT) ||
+  Boolean(process.env.PASSENGER_APP_ENV) ||
+  Boolean(process.env.PASSENGER_BASE_URI)
+) {
+  startHealthServer();
+}
+if (process.stdin.isTTY) {
+  setupTerminalCommands();
+}
 void startSocket();

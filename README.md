@@ -123,6 +123,24 @@ Kirim di **chat sendiri (*Message Yourself*)** di WhatsApp HP (wajib pakai `/`),
 
 ---
 
+## Deploy 24 Jam di DirectAdmin / HostData (Node.js Selector)
+
+1. Buat **subdomain** khusus (misal `bot.domainkamu.my.id`) agar tidak menimpa website utama.
+2. Siapkan arsip upload **tanpa** `node_modules/` (install di server lewat tombol **Run NPM Install**). Jika ingin pindah sesi **tanpa scan QR ulang**, sertakan `.env`, `data/baileys-auth/`, `data/bot-state.json`, dan `data/memory.db` *(jangan pernah upload file ini ke GitHub)*.
+3. **Matikan dulu bot di laptop (`Ctrl + C`)** sebelum menyalakan di server agar tidak ada 2 sesi bentrok.
+4. Di **Node.js Selector → Create Application**:
+   - **Node.js version:** `22.24.0` atau `24.24.0` (wajib 22.5+).
+   - **Application mode:** `Production`.
+   - **Application root:** folder project (misal `wa-bot`).
+   - **Application URL:** subdomain tadi (`bot.domainkamu.my.id`).
+   - **Application startup file:** **`passenger.cjs`**.
+5. Upload & ekstrak project ke folder *Application root*, lalu klik **Run NPM Install** dan **Start/Restart App**.
+6. Cek `https://bot.domainkamu.my.id/health` — harusnya mengembalikan `{"ok":true,"connected":true,"busy":...}`.
+7. Agar shared hosting tidak menidurkan proses Node saat idle, pasang monitor HTTP gratis (misal UptimeRobot) yang memanggil `https://bot.domainkamu.my.id/health` tiap 5 menit.
+8. Setelah bot di server normal, hapus `data/baileys-auth/` (dan `.env` jika perlu) dari laptop kantor.
+
+---
+
 ## Versi Webhook Meta Cloud API (Opsional)
 
 Mode resmi Meta tetap tersimpan di `src/server.js` dan bisa dijalankan dengan `node src/server.js` (atau `npm.cmd run start:meta`).
