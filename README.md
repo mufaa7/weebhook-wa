@@ -9,7 +9,7 @@ Bot WhatsApp pribadi yang **tetap membiarkan kamu memakai WhatsApp di HP seperti
 ## Cara Kerja
 
 - **Default DIAM (`BUSY_MODE_DEFAULT=false`)**: bot tidak membalas chat siapa pun sampai mode sibuk dinyalakan pakai `/sibuk` atau waktu sekarang masuk jadwal `ACTIVE_HOURS`.
-- **Delay & gabung pesan beruntun (`REPLY_DELAY_SECONDS=60`)**: saat ada chat masuk, bot menunggu dulu (default 60 detik). Jika pengirim mengirim beberapa pesan berturut-turut dalam jeda itu, semuanya digabung menjadi 1 balasan supaya terasa natural.
+- **Delay & gabung pesan beruntun (`REPLY_DELAY_SECONDS=30`)**: saat ada chat masuk, bot menunggu dulu (default 30 detik). Jika pengirim mengirim beberapa pesan berturut-turut dalam jeda itu, semuanya digabung menjadi 1 balasan supaya terasa natural.
 - **Batal otomatis saat kamu balas duluan**: kalau kamu membalas manual dari HP selama masa tunggu (atau bahkan saat AI sedang memproses jawaban), balasan AI langsung dibatalkan.
 - **Auto-pause per chat (`OWNER_PAUSE_MINUTES=60`)**: begitu kamu membalas manual di chat seseorang, AI otomatis diam di chat tersebut selama 60 menit agar tidak nimbrung.
 - **Filter otomatis**: selalu melewati grup (kecuali `REPLY_IN_GROUPS=true`), status/story (`status@broadcast`), channel/newsletter (`@newsletter`), pesan lama saat baru konek (`append` / lebih dari 2 menit), dan ID pesan duplikat.
@@ -48,19 +48,33 @@ node src/baileys.js
 2. Buka WhatsApp di HP → **Perangkat Tertaut → Tautkan Perangkat** → scan QR tersebut.
 3. Setelah muncul tulisan `Terhubung ke WhatsApp sebagai: ...`, bot siap dipakai (status awal **DIAM / Standby** sampai kamu aktifkan mode sibuk atau masuk jam `ACTIVE_HOURS`).
 
+### Cara Stop & Restart Bot
+1. Klik di dalam terminal tempat bot berjalan.
+2. Tekan **`Ctrl + C`** (tekan sekali lagi jika perlu) sampai kembali muncul prompt PowerShell `PS ...>`.
+   *(Saat bot sedang jalan, teks yang diketik di terminal dianggap perintah bot — bukan perintah PowerShell.)*
+3. Untuk menyalakan ulang, ketik:
+   ```powershell
+   node src/baileys.js
+   ```
+   *(Tidak perlu scan QR ulang karena sesi login sudah tersimpan di `data/baileys-auth/`, dan status `/sibuk` maupun `/delay` tersimpan di `data/bot-state.json`. Restart wajib dilakukan setiap kali mengubah `.env` atau `prompts/personality.js`.)*
+
 ---
 
 ## Perintah Kontrol
 
-Kirim di **chat sendiri (*Message Yourself*)** di WhatsApp HP (wajib pakai `/`), **atau** ketik langsung di **terminal** tempat bot berjalan (boleh tanpa `/`):
+Kirim di **chat sendiri (*Message Yourself*)** di WhatsApp HP (wajib pakai `/`), **atau** ketik langsung di **terminal** tempat bot berjalan (boleh pakai `/` atau tanpa `/`):
 
-| Perintah (WA) | Perintah (Terminal) | Fungsi |
-|---|---|---|
-| `/sibuk` | `sibuk` | Menyalakan mode sibuk (AI bantu membalas) |
-| `/aktif` | `aktif` | Mematikan mode sibuk (AI diam & antrean dibatalkan) |
-| `/status` | `status` | Cek status bot, jadwal, delay, jumlah chat di-pause, dan antrean |
-| `/resume` | `resume` | Menghapus semua pause sementara per chat |
-| `/help` | `help` | Menampilkan daftar perintah |
+| Perintah (WA) | Alias lain (WA) | Perintah (Terminal) | Fungsi |
+|---|---|---|---|
+| `/sibuk` | `/busy on`, `/on` | `sibuk`, `on` | Menyalakan mode sibuk (AI bantu membalas) |
+| `/aktif` | `/santai`, `/busy off`, `/off` | `aktif`, `santai`, `off` | Mematikan mode sibuk (AI diam & semua antrean dibatalkan) |
+| `/delay,25` | `/delay 25`, `/delay=25`, `/delay, 25` | `delay 25`, `delay,25` | Ubah delay balas jadi 25 detik (`0`–`3600`, `0` = tanpa delay; otomatis tersimpan) |
+| `/delay` | — | `delay` | Lihat delay balas yang sedang aktif |
+| `/status` | — | `status` | Cek status bot, toggle manual, jadwal, delay, jumlah chat di-pause, dan antrean |
+| `/resume` | — | `resume` | Menghapus semua pause sementara per chat |
+| `/help` | `/menu` | `help`, `menu` | Menampilkan daftar perintah |
+
+> Catatan: di chat sendiri (*Message Yourself*), kata tanpa `/` seperti `sibuk` atau `aktif` sengaja diabaikan supaya catatan pribadimu tidak memicu perintah bot secara tidak sengaja.
 
 ---
 
@@ -72,7 +86,7 @@ Kirim di **chat sendiri (*Message Yourself*)** di WhatsApp HP (wajib pakai `/`),
 | `AI_API_KEY` | *(wajib)* | API key AI |
 | `AI_MODEL` | *(wajib)* | Nama model AI |
 | `BUSY_MODE_DEFAULT` | `false` | `false` = bot diam saat start; `true` = langsung mode sibuk |
-| `REPLY_DELAY_SECONDS` | `60` | Jeda tunggu (detik) sebelum AI membalas; `0` = langsung balas |
+| `REPLY_DELAY_SECONDS` | `30` | Jeda tunggu (detik) sebelum AI membalas; `0` = langsung balas |
 | `OWNER_PAUSE_MINUTES` | `60` | Lama bot diam (menit) di suatu chat setelah kamu balas manual |
 | `ACTIVE_HOURS` | *(kosong)* | Jadwal otomatis mode sibuk format 24 jam `HH:MM-HH:MM` (contoh: `22:00-07:00`, mendukung lintas tengah malam) |
 | `REPLY_IN_GROUPS` | `false` | `false` = skip semua grup; `true` = ikut membalas di grup |

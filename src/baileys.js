@@ -100,10 +100,24 @@ async function sendText(jid, text) {
 }
 
 function executeCommand(command) {
+  if (command && typeof command === 'object') {
+    if (command.type === 'set_delay') {
+      const value = busy.setReplyDelay(command.seconds);
+      return `Delay balas diubah jadi ${value} detik (tersimpan untuk pesan masuk berikutnya).`;
+    }
+    if (command.type === 'show_delay') {
+      return `Delay balas saat ini: ${busy.replyDelaySeconds} detik.\nUbah dengan: /delay,25 (0–3600 detik).`;
+    }
+    if (command.type === 'invalid_delay') {
+      return 'Format delay tidak valid. Pakai angka 0–3600 detik, contoh: /delay,25 atau /delay 25';
+    }
+    return null;
+  }
+
   switch (command) {
     case 'busy_on':
       busy.setManualBusy(true);
-      return `Mode sibuk: ON. Bot akan bantu membalas (delay ${config.replyDelaySeconds} detik).\nKetik /aktif kalau kamu sudah senggang.`;
+      return `Mode sibuk: ON. Bot akan bantu membalas (delay ${busy.replyDelaySeconds} detik).\nKetik /aktif kalau kamu sudah senggang.`;
     case 'busy_off': {
       busy.setManualBusy(false);
       const cancelled = busy.cancelAllPending();

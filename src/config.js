@@ -41,7 +41,7 @@ export const config = {
 
   // Mode Baileys (scan QR) — pengaturan "hanya balas saat sibuk".
   busyModeDefault: process.env.BUSY_MODE_DEFAULT === 'true',
-  replyDelaySeconds: parseNonNegativeNumber(process.env.REPLY_DELAY_SECONDS, 60),
+  replyDelaySeconds: parseNonNegativeNumber(process.env.REPLY_DELAY_SECONDS, 30),
   ownerPauseMinutes: parseNonNegativeNumber(process.env.OWNER_PAUSE_MINUTES, 60),
   activeHours: (process.env.ACTIVE_HOURS || '').trim(),
   replyInGroups: process.env.REPLY_IN_GROUPS === 'true',

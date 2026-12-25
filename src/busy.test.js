@@ -60,6 +60,34 @@ test('parseCommand requires slash in self-chat and allows plain words in termina
   assert.equal(parseCommand('/status'), 'status');
 });
 
+test('parseCommand supports delay commands and validates range', () => {
+  assert.deepEqual(parseCommand('/delay,25'), { type: 'set_delay', seconds: 25 });
+  assert.deepEqual(parseCommand('/delay 25'), { type: 'set_delay', seconds: 25 });
+  assert.deepEqual(parseCommand('/delay=0'), { type: 'set_delay', seconds: 0 });
+  assert.deepEqual(parseCommand('/delay, 120'), { type: 'set_delay', seconds: 120 });
+  assert.deepEqual(parseCommand('/delay'), { type: 'show_delay' });
+  assert.equal(parseCommand('delay,25'), null);
+  assert.deepEqual(parseCommand('delay 15', { allowPlain: true }), { type: 'set_delay', seconds: 15 });
+  assert.deepEqual(parseCommand('/delay,abc'), { type: 'invalid_delay' });
+  assert.deepEqual(parseCommand('/delay,9999'), { type: 'invalid_delay' });
+});
+
+test('BusyController persists replyDelaySeconds override across reload', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-delay-test-'));
+  try {
+    const stateFile = join(dir, 'state.json');
+    const ctrl = new BusyController({ stateFile, replyDelaySeconds: 30 });
+    assert.equal(ctrl.replyDelaySeconds, 30);
+    assert.equal(ctrl.setReplyDelay(25), 25);
+
+    const reloaded = new BusyController({ stateFile, replyDelaySeconds: 30 });
+    assert.equal(reloaded.replyDelaySeconds, 25);
+    assert.match(reloaded.statusSummary(), /Delay balas: 25 detik/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('BusyController debounces messages, cancels on manual reply, pauses, and persists state', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wa-busy-test-'));
   try {

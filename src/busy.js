@@ -72,15 +72,31 @@ export function extractTextFromMessage(message) {
   ).trim();
 }
 
-export function loadState(filePath, defaultBusyMode = false) {
+export function loadState(filePath, defaults = {}) {
+  const defaultBusyMode = typeof defaults === 'boolean' ? defaults : Boolean(defaults.defaultBusyMode);
+  const defaultReplyDelaySeconds =
+    typeof defaults === 'object' && defaults !== null ? defaults.defaultReplyDelaySeconds : undefined;
   try {
     const raw = JSON.parse(readFileSync(filePath, 'utf8'));
+    const savedDelay =
+      typeof raw.replyDelaySeconds === 'number' &&
+      Number.isFinite(raw.replyDelaySeconds) &&
+      raw.replyDelaySeconds >= 0
+        ? raw.replyDelaySeconds
+        : defaultReplyDelaySeconds;
     return {
       manualBusy: typeof raw.manualBusy === 'boolean' ? raw.manualBusy : defaultBusyMode,
       pausedUntil: raw.pausedUntil && typeof raw.pausedUntil === 'object' ? raw.pausedUntil : {},
+      ...(savedDelay !== undefined ? { replyDelaySeconds: savedDelay } : {}),
     };
   } catch {
-    return { manualBusy: defaultBusyMode, pausedUntil: {} };
+    return {
+      manualBusy: defaultBusyMode,
+      pausedUntil: {},
+      ...(defaultReplyDelaySeconds !== undefined
+        ? { replyDelaySeconds: defaultReplyDelaySeconds }
+        : {}),
+    };
   }
 }
 
@@ -95,17 +111,17 @@ export class BusyController {
     defaultBusyMode = false,
     activeHours = '',
     ownerPauseMinutes = 60,
-    replyDelaySeconds = 60,
+    replyDelaySeconds = 30,
     now = () => Date.now(),
   } = {}) {
     this.stateFile = stateFile;
     this.activeHours = activeHours;
     this.ownerPauseMinutes = ownerPauseMinutes;
-    this.replyDelaySeconds = replyDelaySeconds;
     this.now = now;
     this.state = stateFile
-      ? loadState(stateFile, defaultBusyMode)
-      : { manualBusy: defaultBusyMode, pausedUntil: {} };
+      ? loadState(stateFile, { defaultBusyMode, defaultReplyDelaySeconds: replyDelaySeconds })
+      : { manualBusy: defaultBusyMode, pausedUntil: {}, replyDelaySeconds };
+    this.replyDelaySeconds = this.state.replyDelaySeconds ?? replyDelaySeconds;
     this.pending = new Map(); // jid -> { timer, texts: string[], memoryKey }
     this.inFlight = new Set(); // jid yang sedang memanggil AI
     this.revision = new Map(); // jid -> counter pembatalan saat pemilik membalas manual
@@ -148,6 +164,14 @@ export class BusyController {
       this.cancelAllPending();
     }
     this._persist();
+  }
+
+  setReplyDelay(seconds) {
+    const value = Math.max(0, Math.min(3600, Math.round(Number(seconds))));
+    this.replyDelaySeconds = value;
+    this.state.replyDelaySeconds = value;
+    this._persist();
+    return value;
   }
 
   pauseChat(jid) {
@@ -240,6 +264,19 @@ export function parseCommand(text, { allowPlain = false } = {}) {
   if (raw === '/status') return 'status';
   if (raw === '/resume') return 'resume';
   if (raw === '/help' || raw === '/menu') return 'help';
+
+  const delayMatch = raw.match(
+    allowPlain ? /^\/?delay(?:\s*[,=\s]\s*(.*))?$/ : /^\/delay(?:\s*[,=\s]\s*(.*))?$/
+  );
+  if (delayMatch) {
+    const arg = (delayMatch[1] ?? '').trim();
+    if (!arg) return { type: 'show_delay' };
+    if (!/^\d+$/.test(arg)) return { type: 'invalid_delay' };
+    const seconds = Number(arg);
+    if (seconds < 0 || seconds > 3600) return { type: 'invalid_delay' };
+    return { type: 'set_delay', seconds };
+  }
+
   if (allowPlain) {
     if (raw === 'sibuk' || raw === 'on') return 'busy_on';
     if (raw === 'aktif' || raw === 'santai' || raw === 'off') return 'busy_off';
@@ -252,9 +289,11 @@ export function parseCommand(text, { allowPlain = false } = {}) {
 
 export const COMMAND_HELP = [
   'Perintah bot (kirim di chat sendiri atau ketik di terminal):',
-  '- /sibuk  → nyalakan mode sibuk (AI bantu balas)',
-  '- /aktif  → matikan mode sibuk (AI diam)',
-  '- /status → cek status bot sekarang',
-  '- /resume → hapus semua pause sementara per chat',
-  '- /help   → tampilkan daftar perintah ini',
+  '- /sibuk       → nyalakan mode sibuk (AI bantu balas)',
+  '- /aktif       → matikan mode sibuk (AI diam)',
+  '- /delay,25    → ubah delay balas jadi 25 detik (0–3600; boleh juga /delay 25)',
+  '- /delay       → lihat delay balas saat ini',
+  '- /status      → cek status bot sekarang',
+  '- /resume      → hapus semua pause sementara per chat',
+  '- /help        → tampilkan daftar perintah ini',
 ].join('\n');
