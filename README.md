@@ -11,7 +11,9 @@ Bot WhatsApp pribadi yang **tetap membiarkan kamu memakai WhatsApp di HP seperti
 - **Default DIAM (`BUSY_MODE_DEFAULT=false`)**: bot tidak membalas chat siapa pun sampai mode sibuk dinyalakan pakai `/sibuk` atau waktu sekarang masuk jadwal `ACTIVE_HOURS`.
 - **Delay & gabung pesan beruntun (`REPLY_DELAY_SECONDS=30`)**: saat ada chat masuk, bot menunggu dulu (default 30 detik). Jika pengirim mengirim beberapa pesan berturut-turut dalam jeda itu, semuanya digabung menjadi 1 balasan supaya terasa natural.
 - **Batal otomatis saat kamu balas duluan**: kalau kamu membalas manual dari HP selama masa tunggu (atau bahkan saat AI sedang memproses jawaban), balasan AI langsung dibatalkan.
-- **Auto-pause per chat (`OWNER_PAUSE_MINUTES=60`)**: begitu kamu membalas manual di chat seseorang, AI otomatis diam di chat tersebut selama 60 menit agar tidak nimbrung.
+- **Auto-pause per chat (`OWNER_PAUSE_MINUTES=60`)**: begitu kamu membalas manual di chat seseorang, AI otomatis diam di chat tersebut selama 60 menit agar tidak nimbrung. Kalau tiba-tiba kamu sibuk lagi, cukup kirim `/sibuk` — semua pause chat otomatis langsung di-reset.
+- **Paham foto & respon ringan VN**: foto/gambar yang masuk saat mode sibuk bisa dibaca AI pakai mode hemat token (`detail: low`, maks. 2 foto per balasan, dengan fallback teks otomatis jika model tidak mendukung vision). Voice note ditanggapi singkat tanpa transkrip supaya tidak boros token.
+- **Auto-chat telepon tak terjawab (Missed Call)**: saat mode sibuk ON dan ada telepon/video call WA pribadi yang tidak terjawab, bot menunggu sebentar (`MISSED_CALL_DELAY_SECONDS=6`) lalu mengirim chat singkat natural (dengan cooldown 10 menit agar tidak spam, dan batal otomatis jika kamu keburu balas manual).
 - **Filter otomatis**: selalu melewati grup (kecuali `REPLY_IN_GROUPS=true`), status/story (`status@broadcast`), channel/newsletter (`@newsletter`), pesan lama saat baru konek (`append` / lebih dari 2 menit), dan ID pesan duplikat.
 - **Kompatibel LID v7**: mendukung identifier `@lid` dan `remoteJidAlt` di Baileys v7 serta deteksi chat sendiri (*Message Yourself*).
 - **Ingatan percakapan**: maksimal **10 pesan terakhir** per chat disimpan lokal di SQLite (`data/memory.db`) memakai `node:sqlite` bawaan Node.js.
@@ -66,13 +68,13 @@ Kirim di **chat sendiri (*Message Yourself*)** di WhatsApp HP (wajib pakai `/`),
 
 | Perintah (WA) | Alias lain (WA) | Perintah (Terminal) | Fungsi |
 |---|---|---|---|
-| `/sibuk` | `/busy on`, `/on` | `sibuk`, `on` | Menyalakan mode sibuk (AI bantu membalas) |
+| `/sibuk` | `/busy on`, `/on` | `sibuk`, `on` | Menyalakan mode sibuk & otomatis menghapus pause sementara per chat (AI langsung siap membalas lagi) |
 | `/aktif` | `/santai`, `/busy off`, `/off` | `aktif`, `santai`, `off` | Mematikan mode sibuk (AI diam & semua antrean dibatalkan) |
 | `/delay,25` | `/delay 25`, `/delay=25`, `/delay, 25` | `delay 25`, `delay,25` | Ubah delay balas jadi 25 detik (`0`–`3600`, `0` = tanpa delay; otomatis tersimpan) |
 | `/delay` | — | `delay` | Lihat delay balas yang sedang aktif |
 | `/status` | — | `status` | Cek status bot, toggle manual, jadwal, delay, jumlah chat di-pause, dan antrean |
 | `/resume` | — | `resume` | Menghapus semua pause sementara per chat |
-| `/help` | `/menu` | `help`, `menu` | Menampilkan daftar perintah |
+| `/info` | `/help`, `/menu` | `info`, `help`, `menu` | Menampilkan daftar semua perintah & fitur aktif |
 
 > Catatan: di chat sendiri (*Message Yourself*), kata tanpa `/` seperti `sibuk` atau `aktif` sengaja diabaikan supaya catatan pribadimu tidak memicu perintah bot secara tidak sengaja.
 
@@ -85,11 +87,16 @@ Kirim di **chat sendiri (*Message Yourself*)** di WhatsApp HP (wajib pakai `/`),
 | `AI_BASE_URL` | `https://api.openai.com/v1` | Base URL API AI (OpenAI-compatible `/chat/completions`) |
 | `AI_API_KEY` | *(wajib)* | API key AI |
 | `AI_MODEL` | *(wajib)* | Nama model AI |
+| `AI_VISION_MODEL` | *(kosong = pakai `AI_MODEL`)* | Opsional: model khusus untuk membaca foto jika `AI_MODEL` tidak mendukung vision |
 | `BUSY_MODE_DEFAULT` | `false` | `false` = bot diam saat start; `true` = langsung mode sibuk |
 | `REPLY_DELAY_SECONDS` | `30` | Jeda tunggu (detik) sebelum AI membalas; `0` = langsung balas |
 | `OWNER_PAUSE_MINUTES` | `60` | Lama bot diam (menit) di suatu chat setelah kamu balas manual |
 | `ACTIVE_HOURS` | *(kosong)* | Jadwal otomatis mode sibuk format 24 jam `HH:MM-HH:MM` (contoh: `22:00-07:00`, mendukung lintas tengah malam) |
 | `REPLY_IN_GROUPS` | `false` | `false` = skip semua grup; `true` = ikut membalas di grup |
+| `ENABLE_MEDIA_VISION` | `true` | `true` = AI bisa melihat isi foto (hemat token); `false` = balas sebagai teks saja |
+| `MISSED_CALL_REPLY` | `true` | `true` = otomatis kirim chat saat ada telepon/video call WA tidak terjawab di mode sibuk |
+| `MISSED_CALL_DELAY_SECONDS` | `6` | Jeda tunggu (detik) setelah telepon tak terjawab sebelum kirim chat |
+| `MISSED_CALL_COOLDOWN_MINUTES` | `10` | Jeda minimal (menit) per nomor agar tidak spam saat menelepon berulang |
 | `ALLOWED_NUMBERS` | *(kosong)* | Jika diisi (pisah koma), bot **hanya** membalas nomor di daftar ini (cocok untuk testing). Kosongkan agar semua nomor bisa dibalas saat mode sibuk aktif |
 | `IGNORE_NUMBERS` | *(kosong)* | Daftar nomor yang **tidak pernah** dibalas AI walau mode sibuk ON (pisah koma, contoh: keluarga/atasan) |
 

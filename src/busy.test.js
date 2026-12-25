@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   BusyController,
+  MissedCallTracker,
   canonicalJid,
   extractTextFromMessage,
+  inspectMessageMedia,
   isPhoneAllowed,
   isSelfJid,
   isWithinActiveHours,
@@ -163,4 +165,184 @@ test('BusyController debounces messages, cancels on manual reply, pauses, and pe
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('BusyController setManualBusy(true) automatically clears active chat pauses', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-busy-resume-test-'));
+  try {
+    const stateFile = join(dir, 'state.json');
+    let fakeNow = Date.parse('2026-12-25T10:00:00Z');
+    const ctrl = new BusyController({
+      stateFile,
+      defaultBusyMode: true,
+      ownerPauseMinutes: 60,
+      now: () => fakeNow,
+    });
+
+    ctrl.pauseChat('a@s.whatsapp.net');
+    ctrl.pauseChat('b@s.whatsapp.net');
+    assert.equal(ctrl.isChatPaused('a@s.whatsapp.net'), true);
+    assert.equal(ctrl.isChatPaused('b@s.whatsapp.net'), true);
+
+    // Sending /sibuk while already busy clears all active pauses immediately.
+    const cleared = ctrl.setManualBusy(true);
+    assert.equal(cleared, 2);
+    assert.equal(ctrl.isChatPaused('a@s.whatsapp.net'), false);
+    assert.equal(ctrl.isChatPaused('b@s.whatsapp.net'), false);
+
+    // Persisted state also has pauses cleared.
+    const reloaded = new BusyController({ stateFile, defaultBusyMode: false, now: () => fakeNow });
+    assert.equal(reloaded.isChatPaused('a@s.whatsapp.net'), false);
+    assert.equal(reloaded.isChatPaused('b@s.whatsapp.net'), false);
+
+    // Expired pauses are not counted as cleared.
+    ctrl.pauseChat('c@s.whatsapp.net');
+    fakeNow += 61 * 60_000;
+    assert.equal(ctrl.setManualBusy(true), 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseCommand supports /info in self-chat and info in terminal', () => {
+  assert.equal(parseCommand('/info'), 'help');
+  assert.equal(parseCommand('info'), null);
+  assert.equal(parseCommand('info', { allowPlain: true }), 'help');
+});
+
+test('inspectMessageMedia detects images, voice notes, text, and ignores stickers', () => {
+  const img = inspectMessageMedia({
+    ephemeralMessage: {
+      message: {
+        imageMessage: { caption: ' liat ini ', mimetype: 'image/png', fileLength: { low: 12345 } },
+      },
+    },
+  });
+  assert.deepEqual(img, {
+    kind: 'image',
+    text: 'liat ini',
+    mimetype: 'image/png',
+    fileLength: 12345,
+    seconds: 0,
+    isPtt: false,
+  });
+
+  const vn = inspectMessageMedia({
+    audioMessage: { ptt: true, seconds: 14, mimetype: 'audio/ogg; codecs=opus', fileLength: 4000 },
+  });
+  assert.deepEqual(vn, {
+    kind: 'audio',
+    text: '',
+    mimetype: 'audio/ogg; codecs=opus',
+    fileLength: 4000,
+    seconds: 14,
+    isPtt: true,
+  });
+
+  assert.equal(inspectMessageMedia({ conversation: 'halo' }).kind, 'text');
+  assert.equal(inspectMessageMedia({ stickerMessage: {} }).kind, 'none');
+});
+
+test('BusyController batches images across debounced messages and caps at 2', async () => {
+  const ctrl = new BusyController({ defaultBusyMode: true, replyDelaySeconds: 0.05 });
+  const flushed = [];
+  for (let i = 1; i <= 3; i++) {
+    ctrl.scheduleReply({
+      jid: 'x@s.whatsapp.net',
+      memoryKey: 'x',
+      text: `[mengirim foto] #${i}`,
+      images: [{ dataUrl: `data:image/jpeg;base64,img${i}`, mimeType: 'image/jpeg' }],
+      onFlush: (p) => flushed.push(p),
+    });
+  }
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(flushed.length, 1);
+  assert.equal(flushed[0].images.length, 2);
+  assert.equal(flushed[0].images[0].dataUrl, 'data:image/jpeg;base64,img2');
+  assert.equal(flushed[0].images[1].dataUrl, 'data:image/jpeg;base64,img3');
+});
+
+test('MissedCallTracker triggers once for missed calls, skips answered/offline/group calls, and enforces cooldown', () => {
+  let fakeNow = Date.parse('2026-12-25T10:00:00Z');
+  const tracker = new MissedCallTracker({ cooldownMinutes: 10, now: () => fakeNow });
+
+  // Offline and group calls are ignored.
+  assert.equal(
+    tracker.handleCallEvent({ id: 'c0', from: '62811@s.whatsapp.net', status: 'timeout', offline: true }),
+    null
+  );
+  assert.equal(
+    tracker.handleCallEvent({ id: 'c1', from: '62811@s.whatsapp.net', status: 'timeout', isGroup: true }),
+    null
+  );
+
+  // Answered call followed by terminate must NOT trigger missed call.
+  assert.equal(
+    tracker.handleCallEvent({ id: 'c2', from: '62811@s.whatsapp.net', status: 'offer', offline: false }),
+    null
+  );
+  assert.equal(
+    tracker.handleCallEvent({ id: 'c2', from: '62811@s.whatsapp.net', status: 'accept', offline: false }),
+    null
+  );
+  assert.equal(
+    tracker.handleCallEvent({ id: 'c2', from: '62811@s.whatsapp.net', status: 'terminate', offline: false }),
+    null
+  );
+
+  // Unanswered call: offer -> timeout triggers once; duplicate terminate for same callId is ignored.
+  assert.equal(
+    tracker.handleCallEvent({
+      id: 'c3',
+      from: '62822:4@s.whatsapp.net',
+      chatId: '62822@s.whatsapp.net',
+      status: 'offer',
+      isVideo: true,
+      offline: false,
+    }),
+    null
+  );
+  const missed = tracker.handleCallEvent({
+    id: 'c3',
+    from: '62822:4@s.whatsapp.net',
+    chatId: '62822@s.whatsapp.net',
+    status: 'timeout',
+    offline: false,
+  });
+  assert.ok(missed);
+  assert.equal(missed.chatJid, '62822@s.whatsapp.net');
+  assert.equal(missed.isVideo, true);
+  assert.equal(
+    tracker.handleCallEvent({
+      id: 'c3',
+      from: '62822:4@s.whatsapp.net',
+      chatId: '62822@s.whatsapp.net',
+      status: 'terminate',
+      offline: false,
+    }),
+    null
+  );
+
+  // Cooldown suppresses repeated missed calls within 10 minutes.
+  tracker.markReplied(missed.chatJid);
+  assert.equal(
+    tracker.handleCallEvent({
+      id: 'c4',
+      from: '62822@s.whatsapp.net',
+      status: 'timeout',
+      offline: false,
+    }),
+    null
+  );
+
+  // After cooldown expires, new missed call triggers again.
+  fakeNow += 11 * 60_000;
+  const missedAfter = tracker.handleCallEvent({
+    id: 'c5',
+    from: '62822@s.whatsapp.net',
+    status: 'terminate',
+    offline: false,
+  });
+  assert.ok(missedAfter);
+  assert.equal(missedAfter.callId, 'c5');
 });

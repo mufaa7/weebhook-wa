@@ -26,6 +26,7 @@ export const config = {
   aiBaseUrl: (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
   aiApiKey: process.env.AI_API_KEY || '',
   aiModel: process.env.AI_MODEL || '',
+  aiVisionModel: (process.env.AI_VISION_MODEL || '').trim(),
 
   // Opsional: batasi bot hanya membalas nomor ini (pisahkan pakai koma).
   allowedNumbers: (process.env.ALLOWED_NUMBERS || '')
@@ -45,6 +46,12 @@ export const config = {
   ownerPauseMinutes: parseNonNegativeNumber(process.env.OWNER_PAUSE_MINUTES, 60),
   activeHours: (process.env.ACTIVE_HOURS || '').trim(),
   replyInGroups: process.env.REPLY_IN_GROUPS === 'true',
+
+  // Foto (vision hemat token) dan telepon tak terjawab (aktif default).
+  enableMediaVision: process.env.ENABLE_MEDIA_VISION !== 'false',
+  missedCallReply: process.env.MISSED_CALL_REPLY !== 'false',
+  missedCallDelaySeconds: parseNonNegativeNumber(process.env.MISSED_CALL_DELAY_SECONDS, 6),
+  missedCallCooldownMinutes: parseNonNegativeNumber(process.env.MISSED_CALL_COOLDOWN_MINUTES, 10),
 };
 
 const REQUIRED_META = [
