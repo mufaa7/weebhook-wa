@@ -4,16 +4,21 @@
   "description": "Bot WhatsApp pribadi yang membalas chat sehari-hari dengan AI",
   "type": "module",
   "private": true,
-  "main": "src/server.js",
+  "main": "src/baileys.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "start": "node src/baileys.js",
+    "dev": "node --watch src/baileys.js",
+    "start:meta": "node src/server.js",
+    "test": "node --test src/busy.test.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.5"
   },
   "dependencies": {
+    "@whiskeysockets/baileys": "^7.3.0",
     "dotenv": "^16.4.5",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "pino": "^10.4.0",
+    "qrcode-terminal": "^0.12.0"
   }
 }
