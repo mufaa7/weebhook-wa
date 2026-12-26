@@ -9,6 +9,7 @@ import {
   canonicalJid,
   extractTextFromMessage,
   inspectMessageMedia,
+  isActualOwnerReply,
   isPhoneAllowed,
   isSelfJid,
   isWithinActiveHours,
@@ -52,6 +53,19 @@ test('extractTextFromMessage unwraps ephemeral messages', () => {
     'hai'
   );
   assert.equal(extractTextFromMessage({ stickerMessage: {} }), '');
+});
+
+test('isActualOwnerReply only matches real replies and ignores protocol/sync/reaction events', () => {
+  assert.equal(isActualOwnerReply({ conversation: 'iya bentar' }), true);
+  assert.equal(isActualOwnerReply({ extendedTextMessage: { text: 'oke' } }), true);
+  assert.equal(isActualOwnerReply({ ephemeralMessage: { message: { imageMessage: {} } } }), true);
+  assert.equal(isActualOwnerReply({ audioMessage: { ptt: true } }), true);
+  assert.equal(isActualOwnerReply({ stickerMessage: {} }), true);
+  assert.equal(isActualOwnerReply({ protocolMessage: { type: 0 } }), false);
+  assert.equal(isActualOwnerReply({ senderKeyDistributionMessage: {} }), false);
+  assert.equal(isActualOwnerReply({ reactionMessage: { text: '👍' } }), false);
+  assert.equal(isActualOwnerReply({ messageContextInfo: {} }), false);
+  assert.equal(isActualOwnerReply(null), false);
 });
 
 test('splitReplyBubbles splits on ||, caps bubbles, and strips trailing dots/quotes', () => {
@@ -260,6 +274,67 @@ test('BusyController batches images across debounced messages and caps at 2', as
   assert.equal(flushed[0].images.length, 2);
   assert.equal(flushed[0].images[0].dataUrl, 'data:image/jpeg;base64,img2');
   assert.equal(flushed[0].images[1].dataUrl, 'data:image/jpeg;base64,img3');
+});
+
+test('BusyController holds paused messages and drains/flushes them on resume', async () => {
+  let fakeNow = Date.parse('2026-12-26T10:00:00Z');
+  const ctrl = new BusyController({
+    defaultBusyMode: true,
+    ownerPauseMinutes: 60,
+    replyDelaySeconds: 10,
+    now: () => fakeNow,
+  });
+
+  // Messages arriving while paused are held and merged, then drained on /resume.
+  ctrl.pauseChat('a@s.whatsapp.net');
+  ctrl.holdMessage({ jid: 'a@s.whatsapp.net', memoryKey: '628111', text: 'oi' });
+  ctrl.holdMessage({
+    jid: 'a@s.whatsapp.net',
+    memoryKey: '628111',
+    text: 'jadi ga?',
+    images: [{ dataUrl: 'data:image/jpeg;base64,abc', mimeType: 'image/jpeg' }],
+  });
+  assert.equal(ctrl.heldCount(), 1);
+  assert.match(ctrl.statusSummary(), /Chat nyangkut menunggu \/resume: 1/);
+
+  // Manual reply to another paused chat clears its held buffer.
+  ctrl.pauseChat('b@s.whatsapp.net');
+  ctrl.holdMessage({ jid: 'b@s.whatsapp.net', memoryKey: '628222', text: 'tes' });
+  ctrl.pauseChat('b@s.whatsapp.net');
+  assert.equal(ctrl.heldCount(), 1);
+
+  ctrl.clearPauses();
+  const drained = ctrl.drainHeld();
+  assert.equal(drained.length, 1);
+  assert.equal(drained[0].jid, 'a@s.whatsapp.net');
+  assert.equal(drained[0].combinedText, 'oi\njadi ga?');
+  assert.equal(drained[0].images.length, 1);
+  assert.equal(ctrl.heldCount(), 0);
+
+  // Pending delayed replies are immediately flushed by flushAllPending without timer firing later.
+  let timerFired = 0;
+  ctrl.scheduleReply({
+    jid: 'c@s.whatsapp.net',
+    memoryKey: '628333',
+    text: 'halo',
+    onFlush: () => {
+      timerFired += 1;
+    },
+  });
+  const flushedPending = ctrl.flushAllPending();
+  assert.equal(flushedPending.length, 1);
+  assert.equal(flushedPending[0].combinedText, 'halo');
+  assert.equal(ctrl.pending.size, 0);
+  assert.equal(timerFired, 0);
+
+  // Held messages expire after 2 hours and are cleared when turning busy OFF.
+  ctrl.holdMessage({ jid: 'd@s.whatsapp.net', memoryKey: '628444', text: 'lama' });
+  fakeNow += 2 * 60 * 60_000 + 1000;
+  assert.equal(ctrl.heldCount(), 0);
+
+  ctrl.holdMessage({ jid: 'e@s.whatsapp.net', memoryKey: '628555', text: 'baru' });
+  ctrl.setManualBusy(false);
+  assert.equal(ctrl.heldCount(), 0);
 });
 
 test('MissedCallTracker triggers once for missed calls, skips answered/offline/group calls, and enforces cooldown', () => {

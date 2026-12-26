@@ -88,6 +88,30 @@ export function unwrapMessage(message) {
   );
 }
 
+const OWNER_REPLY_KEYS = [
+  'conversation',
+  'extendedTextMessage',
+  'imageMessage',
+  'videoMessage',
+  'audioMessage',
+  'documentMessage',
+  'stickerMessage',
+  'locationMessage',
+  'liveLocationMessage',
+  'contactMessage',
+  'contactsArrayMessage',
+  'pollCreationMessage',
+  'pollCreationMessageV2',
+  'pollCreationMessageV3',
+];
+
+// Cek apakah pesan fromMe benar-benar balasan nyata pemilik (bukan protocol/sync/reaksi/key update).
+export function isActualOwnerReply(message) {
+  const unwrapped = unwrapMessage(message);
+  if (!unwrapped || typeof unwrapped !== 'object') return false;
+  return OWNER_REPLY_KEYS.some((key) => Boolean(unwrapped[key]));
+}
+
 export function extractTextFromMessage(message) {
   const unwrapped = unwrapMessage(message);
   if (!unwrapped) return '';
@@ -169,6 +193,10 @@ export function saveState(filePath, state) {
   writeFileSync(filePath, JSON.stringify(state, null, 2), 'utf8');
 }
 
+const MAX_HELD_AGE_MS = 2 * 60 * 60_000;
+const MAX_HELD_CHATS = 50;
+const MAX_HELD_TEXTS_PER_CHAT = 10;
+
 export class BusyController {
   constructor({
     stateFile = null,
@@ -186,7 +214,8 @@ export class BusyController {
       ? loadState(stateFile, { defaultBusyMode, defaultReplyDelaySeconds: replyDelaySeconds })
       : { manualBusy: defaultBusyMode, pausedUntil: {}, replyDelaySeconds };
     this.replyDelaySeconds = this.state.replyDelaySeconds ?? replyDelaySeconds;
-    this.pending = new Map(); // jid -> { timer, texts: string[], memoryKey }
+    this.pending = new Map(); // jid -> { timer, texts: string[], images: [], memoryKey }
+    this.held = new Map(); // jid -> { memoryKey, texts: string[], images: [], updatedAt: number }
     this.inFlight = new Set(); // jid yang sedang memanggil AI
     this.revision = new Map(); // jid -> counter pembatalan saat pemilik membalas manual
   }
@@ -232,6 +261,7 @@ export class BusyController {
     }
     if (!this.isBusy()) {
       this.cancelAllPending();
+      this.clearAllHeld();
     }
     this._persist();
     return clearedPauses;
@@ -249,11 +279,94 @@ export class BusyController {
     const rev = (this.revision.get(jid) ?? 0) + 1;
     this.revision.set(jid, rev);
     this.cancelPending(jid);
+    this.clearHeld(jid);
     if (this.ownerPauseMinutes <= 0) return 0;
     const until = this.now() + this.ownerPauseMinutes * 60_000;
     this.state.pausedUntil[jid] = until;
     this._persist();
     return until;
+  }
+
+  pruneExpiredHeld() {
+    const cutoff = this.now() - MAX_HELD_AGE_MS;
+    for (const [jid, entry] of this.held.entries()) {
+      if (entry.updatedAt <= cutoff) this.held.delete(jid);
+    }
+  }
+
+  // Simpan pesan yang tertahan (saat chat di-pause atau gagal kirim sementara) agar bisa dikirim saat /resume.
+  holdMessage({ jid, memoryKey, text, images = [] }) {
+    this.pruneExpiredHeld();
+    const existing = this.held.get(jid);
+    const nextTexts = existing ? [...existing.texts] : [];
+    if (text) nextTexts.push(text);
+    const cappedTexts = nextTexts.slice(-MAX_HELD_TEXTS_PER_CHAT);
+    const mergedImages = existing ? [...existing.images, ...images] : [...images];
+    const cappedImages = mergedImages.slice(-2);
+
+    this.held.delete(jid);
+    this.held.set(jid, {
+      memoryKey: memoryKey || existing?.memoryKey || jid,
+      texts: cappedTexts,
+      images: cappedImages,
+      updatedAt: this.now(),
+    });
+    while (this.held.size > MAX_HELD_CHATS) {
+      const oldestKey = this.held.keys().next().value;
+      this.held.delete(oldestKey);
+    }
+    return { count: cappedTexts.length, images: cappedImages.length };
+  }
+
+  clearHeld(jid) {
+    return this.held.delete(jid);
+  }
+
+  clearAllHeld() {
+    const count = this.held.size;
+    this.held.clear();
+    return count;
+  }
+
+  heldCount() {
+    this.pruneExpiredHeld();
+    return this.held.size;
+  }
+
+  drainHeld() {
+    this.pruneExpiredHeld();
+    const items = [];
+    for (const [jid, entry] of this.held.entries()) {
+      const combinedText = entry.texts.join('\n').trim();
+      if (!combinedText && entry.images.length === 0) continue;
+      items.push({
+        jid,
+        memoryKey: entry.memoryKey,
+        combinedText,
+        images: entry.images,
+        revision: this.getRevision(jid),
+      });
+    }
+    this.held.clear();
+    return items;
+  }
+
+  flushAllPending() {
+    const items = [];
+    for (const [jid, entry] of this.pending.entries()) {
+      clearTimeout(entry.timer);
+      const combinedText = entry.texts.join('\n').trim();
+      if (!combinedText && entry.images.length === 0) continue;
+      items.push({
+        jid,
+        memoryKey: entry.memoryKey,
+        combinedText,
+        images: entry.images,
+        revision: this.getRevision(jid),
+      });
+    }
+    this.pending.clear();
+    return items;
   }
 
   clearPauses() {
@@ -326,6 +439,7 @@ export class BusyController {
       `- Delay balas: ${this.replyDelaySeconds} detik`,
       `- Auto-pause setelah kamu balas manual: ${this.ownerPauseMinutes} menit`,
       `- Chat sedang di-pause: ${Object.keys(this.state.pausedUntil).length}`,
+      `- Chat nyangkut menunggu /resume: ${this.heldCount()}`,
       `- Antrean menunggu dibalas: ${this.pending.size}`,
     ];
     return lines.join('\n');
@@ -446,7 +560,7 @@ export const COMMAND_HELP = [
   '- /delay,25    → ubah delay balas jadi 25 detik (0–3600; boleh juga /delay 25)',
   '- /delay       → lihat delay balas saat ini',
   '- /status      → cek status bot, jadwal, delay, pause, dan antrean',
-  '- /resume      → hapus semua pause sementara per chat',
+  '- /resume      → buka pause sementara & langsung balas chat yang nyangkut/antre',
   '- /info        → tampilkan daftar perintah & fitur ini (alias: /help, /menu)',
   '',
   'Fitur otomatis saat mode sibuk ON:',

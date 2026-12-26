@@ -73,7 +73,7 @@ Kirim di **chat sendiri (*Message Yourself*)** di WhatsApp HP (wajib pakai `/`),
 | `/delay,25` | `/delay 25`, `/delay=25`, `/delay, 25` | `delay 25`, `delay,25` | Ubah delay balas jadi 25 detik (`0`–`3600`, `0` = tanpa delay; otomatis tersimpan) |
 | `/delay` | — | `delay` | Lihat delay balas yang sedang aktif |
 | `/status` | — | `status` | Cek status bot, toggle manual, jadwal, delay, jumlah chat di-pause, dan antrean |
-| `/resume` | — | `resume` | Menghapus semua pause sementara per chat |
+| `/resume` | — | `resume` | Membuka semua pause sementara & langsung membalas chat yang nyangkut (termasuk yang tertahan saat pause, gagal kirim sementara, atau sedang menunggu delay) |
 | `/info` | `/help`, `/menu` | `info`, `help`, `menu` | Menampilkan daftar semua perintah & fitur aktif |
 
 > Catatan: di chat sendiri (*Message Yourself*), kata tanpa `/` seperti `sibuk` atau `aktif` sengaja diabaikan supaya catatan pribadimu tidak memicu perintah bot secara tidak sengaja.

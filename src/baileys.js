@@ -19,6 +19,7 @@ import {
   canonicalJid,
   extractTextFromMessage,
   inspectMessageMedia,
+  isActualOwnerReply,
   isPhoneAllowed,
   isSelfJid,
   jidUser,
@@ -126,7 +127,7 @@ function cancelAllPendingCalls() {
   pendingCallTimers.clear();
 }
 
-async function sendBubbles(jid, reply, revision) {
+async function sendBubbles(jid, reply, revision, onBubbleSent = null) {
   const bubbles = splitReplyBubbles(reply, 2);
   for (let i = 0; i < bubbles.length; i++) {
     if (i > 0) {
@@ -142,6 +143,7 @@ async function sendBubbles(jid, reply, revision) {
       }
     }
     await sendText(jid, bubbles[i]);
+    if (onBubbleSent) onBubbleSent(i + 1);
   }
   return bubbles.length;
 }
@@ -168,6 +170,28 @@ async function downloadImageAsDataUrl(msg, media) {
   }
 }
 
+function resumeStuckChats() {
+  const merged = new Map();
+  for (const item of [...busy.drainHeld(), ...busy.flushAllPending()]) {
+    const prev = merged.get(item.jid);
+    if (!prev) {
+      merged.set(item.jid, { ...item, images: [...item.images] });
+    } else {
+      merged.set(item.jid, {
+        jid: item.jid,
+        memoryKey: item.memoryKey || prev.memoryKey,
+        combinedText: [prev.combinedText, item.combinedText].filter(Boolean).join('\n'),
+        images: [...prev.images, ...item.images].slice(-2),
+        revision: busy.getRevision(item.jid),
+      });
+    }
+  }
+  for (const payload of merged.values()) {
+    void flushReply(payload);
+  }
+  return merged.size;
+}
+
 function executeCommand(command) {
   if (command && typeof command === 'object') {
     if (command.type === 'set_delay') {
@@ -186,8 +210,12 @@ function executeCommand(command) {
   switch (command) {
     case 'busy_on': {
       const cleared = busy.setManualBusy(true);
-      const pauseNote = cleared > 0 ? ` (${cleared} pause chat di-reset)` : '';
-      return `Mode sibuk: ON.${pauseNote} Bot akan bantu membalas (delay ${busy.replyDelaySeconds} detik).\nKetik /aktif kalau kamu sudah senggang.`;
+      const resumed = resumeStuckChats();
+      const notes = [];
+      if (cleared > 0) notes.push(`${cleared} pause chat di-reset`);
+      if (resumed > 0) notes.push(`${resumed} chat nyangkut langsung dibalas`);
+      const noteText = notes.length > 0 ? ` (${notes.join(', ')})` : '';
+      return `Mode sibuk: ON.${noteText} Bot akan bantu membalas (delay ${busy.replyDelaySeconds} detik).\nKetik /aktif kalau kamu sudah senggang.`;
     }
     case 'busy_off': {
       busy.setManualBusy(false);
@@ -200,7 +228,15 @@ function executeCommand(command) {
     }
     case 'resume': {
       const cleared = busy.clearPauses();
-      return `Pause sementara dihapus (${cleared} chat).`;
+      if (!busy.isBusy()) {
+        return `Pause dibuka (${cleared} chat). Mode sibuk sedang OFF — ketik /sibuk dulu kalau mau bot mulai membalas.`;
+      }
+      const resumed = resumeStuckChats();
+      if (resumed > 0) {
+        const pauseNote = cleared > 0 ? ` (pause dibuka: ${cleared} chat)` : '';
+        return `Resume aktif: ${resumed} chat yang nyangkut/antre sedang dibalas sekarang${pauseNote}.`;
+      }
+      return `Resume aktif: pause dibuka (${cleared} chat), tidak ada chat yang nyangkut.`;
     }
     case 'status':
       return busy.statusSummary();
@@ -212,7 +248,12 @@ function executeCommand(command) {
 }
 
 async function flushReply({ jid, memoryKey, combinedText, images = [], revision }) {
-  if (!isConnected || !busy.isBusy() || busy.isChatPaused(jid) || busy.getRevision(jid) !== revision) {
+  if (!busy.isBusy() || busy.isChatPaused(jid) || busy.getRevision(jid) !== revision) {
+    return;
+  }
+  if (!isConnected) {
+    busy.holdMessage({ jid, memoryKey, text: combinedText, images });
+    console.log('[hold] WhatsApp belum terhubung, pesan ditahan untuk /resume:', jid);
     return;
   }
   if (busy.inFlight.has(jid)) {
@@ -221,6 +262,7 @@ async function flushReply({ jid, memoryKey, combinedText, images = [], revision 
   }
 
   busy.inFlight.add(jid);
+  let sentBubbles = 0;
   try {
     try {
       await sock?.sendPresenceUpdate('composing', jid);
@@ -231,12 +273,19 @@ async function flushReply({ jid, memoryKey, combinedText, images = [], revision 
     const reply = await generateReply(memoryKey, combinedText, { images });
 
     // Cek ulang kalau kamu membalas manual atau mematikan mode sibuk saat AI berpikir.
-    if (!isConnected || !busy.isBusy() || busy.isChatPaused(jid) || busy.getRevision(jid) !== revision) {
+    if (!busy.isBusy() || busy.isChatPaused(jid) || busy.getRevision(jid) !== revision) {
       console.log('[skip] balasan AI dibatalkan karena status berubah:', jid);
       return;
     }
+    if (!isConnected) {
+      busy.holdMessage({ jid, memoryKey, text: combinedText, images });
+      console.log('[hold] koneksi terputus sebelum kirim, pesan ditahan untuk /resume:', jid);
+      return;
+    }
 
-    const sentBubbles = await sendBubbles(jid, reply, revision);
+    sentBubbles = await sendBubbles(jid, reply, revision, (n) => {
+      sentBubbles = n;
+    });
     console.log('[ai] balasan terkirim:', {
       to: jid,
       bubbles: sentBubbles,
@@ -245,6 +294,10 @@ async function flushReply({ jid, memoryKey, combinedText, images = [], revision 
     });
   } catch (err) {
     console.error('[ai] gagal memproses pesan:', err.message);
+    if (sentBubbles === 0 && busy.isBusy() && !busy.isChatPaused(jid) && busy.getRevision(jid) === revision) {
+      busy.holdMessage({ jid, memoryKey, text: combinedText, images });
+      console.log('[hold] gagal kirim, pesan disimpan supaya bisa diulang pakai /resume:', jid);
+    }
   } finally {
     busy.inFlight.delete(jid);
     try {
@@ -391,7 +444,10 @@ async function handleIncomingUpsert({ messages, type }) {
           continue;
         }
 
-        // Pemilik membalas manual di chat orang lain → batalkan antrean & pause bot di chat ini.
+        // Abaikan pesan sistem/protocol/sync/reaksi agar tidak salah memicu auto-pause.
+        if (!isActualOwnerReply(msg.message)) continue;
+
+        // Pemilik membalas manual di chat orang lain → batalkan antrean & pause bot di chat ini saja.
         const hadPending = busy.pending.has(chatJid) || cancelPendingCall(chatJid);
         const until = busy.pauseChat(chatJid);
         if (hadPending || config.ownerPauseMinutes > 0) {
@@ -420,11 +476,6 @@ async function handleIncomingUpsert({ messages, type }) {
         continue;
       }
 
-      if (busy.isChatPaused(chatJid)) {
-        console.log('[skip] chat sedang di-pause:', { from: phone || chatJid });
-        continue;
-      }
-
       let text = media.text;
       const images = [];
 
@@ -449,6 +500,18 @@ async function handleIncomingUpsert({ messages, type }) {
       if (!text) continue;
 
       const memoryKey = phone || chatJid;
+      if (busy.isChatPaused(chatJid)) {
+        const held = busy.holdMessage({ jid: chatJid, memoryKey, text, images });
+        console.log('[hold] chat sedang di-pause, pesan ditahan untuk /resume:', {
+          from: memoryKey,
+          kind: media.kind,
+          heldMessages: held.count,
+          images: held.images,
+          preview: text.slice(0, 60),
+        });
+        continue;
+      }
+
       const queued = busy.scheduleReply({
         jid: chatJid,
         memoryKey,
